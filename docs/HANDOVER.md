@@ -1,0 +1,57 @@
+# Hand-over
+
+Full setup (token capture, Garmin bootstrap, endpoints): [README.md](../README.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  BOT["WaterH bottle"] -->|BLE| APP["WaterH app"] --> WC["WaterH cloud<br/>api.waterh.com (private API)"]
+  subgraph bbox[Home server  - Docker, container waterh-garmin]
+    SVC["app.py: hourly scheduler + HTTP :8000<br/>/sync /status /add /set_manual /last_manual"]
+    TOK[("data/garmin_tokens.json<br/>self-refreshing")]
+    LED[("manual-intake ledger")]
+  end
+  GC["Garmin Connect<br/>hydration log"]
+  WID["waterh-widget (Android)"]
+  HB["health-brief nap.py<br/>(/last_manual: last coffee)"]
+  WC -->|today's total| SVC
+  SVC -->|write the difference only| GC
+  SVC <--> TOK
+  SVC <--> LED
+  WID -->|SYNC_KEY| SVC
+  HB --> SVC
+```
+
+## Runbook
+
+| Task | Who | Command |
+|---|---|---|
+| Dry run | anyone | `python3 waterh_to_garmin.py --dry-run` |
+| Update | user, on the server | `cd <clone> && git pull && docker compose up -d --build` |
+| Logs | user | `docker compose logs -f` |
+| Manual sync | phone | `http://<server>:8000/sync?key=<SYNC_KEY>` |
+| Garmin token lost/expired | user | redo README Part B (browser ticket → `garmin_bootstrap.py`), copy token into `data/` |
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Garmin 429 for days | password login used | Never use it; bootstrap from a browser ticket |
+| Garmin lags actual sips | bottle hasn't synced to the phone app | sync the app |
+| Token refresh fails | refresh token unused for >30 days | re-bootstrap |
+
+## Decisions
+
+- **2026-08-20** Widget goal = Garmin's `goalInML` (it already includes sweat loss).
+- **2026-08-19** Delta-based sync with a server-side manual-intake ledger, so manual adds (coffee) are never absorbed
+  into the bottle total; reconcile yesterday each run.
+- **2026-08-19** Never Garmin's password login; durable token from a one-time browser service ticket; `curl_cffi` to pass
+  Cloudflare TLS fingerprinting.
+
+## Assumptions
+
+| Assumption | If it breaks |
+|---|---|
+| WaterH private endpoints and OAuth client id/secret stay valid | recapture (Part A) |
+| Garmin's hydration endpoints and the mobile SSO ticket flow keep working | re-research |
+| The service runs at least monthly so the refresh token rolls | re-bootstrap |
+| `SYNC_KEY` is shared with the widget and health-brief (`waterh_key`) | 401 |
