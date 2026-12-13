@@ -87,11 +87,12 @@ Only these. Everything else (LED, recalibrate, register, wipe, OTA) stays out of
 
 ## Sip log
 
-The `PT` reply is split over notifications. With the default 23-byte MTU (20 usable bytes) that is
-probably one record per notification *(inferred)*:
+The `PT` reply is split over as many notifications as the MTU needs. With a large MTU all records can
+arrive in one (confirmed: 6 records in one 86-byte notification). With the default 23-byte MTU expect one
+record per notification *(inferred)*:
 
 ```
-first:         50 54 [total payload len u16] [len] 06 [13-byte record]...
+first:         50 54 [total payload len u16] [len = 1 + 13·n] 06 [13-byte record]...
 continuation:  [len] 06 [13-byte record]...
 ```
 
@@ -171,7 +172,80 @@ toggle Bluetooth, sync with the WaterH app, `adb bugreport`, open `btsnoop_hci.l
 
 Answers to record here after the check:
 
-- [ ] Model (`00 27` / `00 31`) and firmware version
-- [ ] Do sip records decode as in the table (time, ml)?
+- [x] Device: name `WATERH-…OST-32OZ` (Boost 32 oz), MAC `A4:C1:38:3A:4A:D7`. Services `ffe0`/`ffe5`/OTA as
+  listed; `ffe4` is **notify + read**. Version field (tag `10`) = `0071 000d`.
+- [x] Sip records decode as in the table (2026-12-13 capture, see below).
+- [x] Bottle clock is **~9 min fast** (bottle-info reply below).
+
+### Bottle info 2026-12-13 (reply to `47 54 00 01 ff`)
+
+Decodes fully as TLVs: 3+8+4+4+6+3+8+3 = 39 = `0x27`. **The framing is confirmed.**
+
+```
+52 50 00 27
+02 02 62                    tag 02 battery        98 %
+07 03 1a 0c 0d 0c 1f 06     tag 03 clock          2026-12-13 12:31:06 (phone: 12:22 → bottle ~9 min fast)
+03 04 02 f1                 tag 04 today total    753 ml (the bottle's own counter)
+03 05 07 9e                 tag 05 daily goal     1950 ml
+05 10 00 71 00 0d           tag 10 version?       0x0071, 0x000d (the source's "firmware at bytes 25-26")
+02 17 00                    tag 17 charging       0 = not charging
+07 26 00 09 00 0c 00 3c     tag 26 reminder       off, 09:00–12:00, every 60 min
+02 2a 00                    tag 2a ?              0 (unknown)
+```
+
+The source's fixed byte offsets (battery 6, clock 9–14, firmware 25–26, charging 31) are just where these TLVs land.
+**Parse by tag instead**, so a different firmware or model can't shift the fields.
+
+Open question: the bottle's today total (753 ml) is 95 ml more than the sum of the stored sips (658 ml). Either a sip
+was taken between the two reads, or the bottle counts sips the WaterH app already acked. Compare with the WaterH app.
+
+Follow-up: the WaterH app (slow to connect again) then showed **783 ml** after a few more sips (≈ 753 + 30), so the
+app agrees with the bottle's counter, not with the 658 ml from the stored sips.
+
+**Resolved (app sip list, 12:26 phone time):** the app also lists 79 ml at 01:55 and 16 ml at 01:56 = **95 ml**. The
+app had already synced and acked those during the night, so they were gone from the bottle's storage.
+
+- **Tag `04` (today total) counts every sip of the day, including acked ones.** Acking clears storage, not the counter.
+  So it's a reliable whole-day check.
+- **The app shows the bottle's timestamps unchanged** (a sip at "12:34" while the phone said 12:26) and doesn't fix
+  the ~9 min drift on sync. Our reader should do better: set the clock when it drifts.
+
+**Design consequence:** sips stay the source of truth (they carry a date, so day boundaries and missed syncs work).
+The reader also reads tag `04` and logs a warning if the sum of the day's sips differs from it.
 - [ ] Does the clock-only write work, and does it blink?
 - [ ] Ack: after a full ack, does a second request return `06 00`? (test only once the reader is the only consumer)
+
+### Capture 2026-12-13 (nRF Connect, Android)
+
+`ffe4` notification, one packet:
+
+```
+50 54 00 50 4f 06  1a0c0d09121b 00b5 0000 01 62 00
+                   1a0c0d091223 002d 0000 01 62 00
+                   1a0c0d0b021e 0084 0000 01 62 00
+                   1a0c0d0b2513 0081 0000 01 62 00
+                   1a0c0d0c0c1b 0071 0000 01 62 00
+                   1a0c0d0c1810 003a 0000 01 62 00
+```
+
+| Bottle time | ml |
+|---|---|
+| 2026-12-13 09:18:27 | 181 |
+| 09:18:35 | 45 |
+| 11:02:30 | 132 |
+| 11:37:19 | 129 |
+| 12:12:27 | 113 |
+| 12:24:16 | 58 |
+| **total** | **658** |
+
+What this confirms or corrects:
+
+- **Framing confirmed:** total length `0x0050` = 80 = everything after the length field; TLV length `0x4f` = 79 =
+  tag + 6 × 13. So the TLV length byte is `1 + 13·n`, not `13·n` as the source says.
+- **One packet can hold many records.** nRF Connect negotiated a larger MTU, so all 6 records came in one 86-byte
+  notification. Don't assume one record per packet: parse by the declared length.
+- Byte 10 = `01`, byte 11 = `0x62` = 98 % battery, byte 12 = `00`: as documented.
+- **Bottle clock looks ~8–10 min fast:** the last sip is stamped 12:24:16, but the screenshot showing it was taken at
+  12:16 phone time. Confirm with the bottle-info clock bytes. If confirmed, the reader must set the clock.
+- The whole day was still on the bottle at 12:16 (the first sip was at 09:18), so the WaterH app had not synced it
+  since the morning. That's the unreliability this project is about.
