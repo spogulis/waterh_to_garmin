@@ -21,7 +21,13 @@ from zoneinfo import ZoneInfo
 import requests
 from garminconnect import Garmin
 
+import bottle
+
 # --- config -----------------------------------------------------------------
+# Where daily totals come from: "cloud" = WaterH's API (fed by the WaterH app),
+# "bottle" = sips our own BLE reader uploaded to POST /bottle. Switch at
+# midnight, never mid-day (see docs/BLE_PROTOCOL.md).
+WATER_SOURCE = os.environ.get("WATER_SOURCE", "cloud")
 WATERH_TZ = os.environ.get("WATERH_TZ", "Europe/Riga")   # local day boundaries
 TZ = ZoneInfo(WATERH_TZ)
 WATERH_TOKEN_URL = "https://api.waterh.com/account/oauth/token/"
@@ -225,15 +231,20 @@ def garmin_status():
 
 def run_sync(dry_run=False):
     """Do the sync and return a list of human-readable result lines."""
-    cfg = load_config()
-    token = waterh_login(cfg)
-    account_id = account_id_from_token(token)
-    daily = waterh_daily_ml(token, account_id)
+    if WATER_SOURCE == "bottle":
+        source = "Bottle"
+        daily = bottle.daily_totals()
+    else:
+        source = "WaterH"
+        cfg = load_config()
+        token = waterh_login(cfg)
+        account_id = account_id_from_token(token)
+        daily = waterh_daily_ml(token, account_id)
 
     out = []
     if dry_run:
         for d in sorted(daily):
-            out.append(f"{d}: {daily[d]:.0f} ml (dry-run, no Garmin write)")
+            out.append(f"{d}: {source} {daily[d]:.0f} ml (dry-run, no Garmin write)")
         return out
 
     garmin = garmin_connect()
@@ -250,13 +261,13 @@ def run_sync(dry_run=False):
     for cdate in (today, today - timedelta(days=1)):   # today + reconcile yesterday
         ml = daily.get(cdate, 0)
         if ml <= 0:
-            out.append(f"{cdate}: no WaterH data")
+            out.append(f"{cdate}: no {source} data")
             continue
         before, added = sync_day(garmin, cdate, ml, state)
         # Persist immediately after each day's Garmin write: if the other
         # day's pass fails, the delivered delta must not be re-pushed later.
         save_state(state)
-        out.append(f"{cdate}: WaterH={ml:.0f}ml  Garmin_before={before:.0f}ml  added={added:.0f}ml")
+        out.append(f"{cdate}: {source}={ml:.0f}ml  Garmin_before={before:.0f}ml  added={added:.0f}ml")
     save_state(state)
     return out
 

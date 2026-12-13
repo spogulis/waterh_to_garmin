@@ -12,12 +12,13 @@ import os
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import date, datetime
 
 from flask import Flask, Response, request
 
-from waterh_to_garmin import (TZ, garmin_add, garmin_status, load_state,
-                              run_sync, set_manual_today)
+import bottle
+from waterh_to_garmin import (TZ, WATER_SOURCE, garmin_add, garmin_status,
+                              load_state, run_sync, set_manual_today)
 
 SYNC_KEY = os.environ.get("SYNC_KEY", "")
 INTERVAL = int(os.environ.get("SYNC_INTERVAL_SECONDS", "3600"))
@@ -121,6 +122,52 @@ def set_manual():
         return garmin_status()
     except Exception as e:
         return {"error": f"{type(e).__name__}: {e}"}, 500
+
+
+@app.post("/bottle")
+def bottle_upload():
+    """Sips the phone's BLE reader read from the bottle.
+
+    Body: {"sips": [{"ts": "2026-12-13T12:24:16", "ml": 58}, ...],
+           "bottle_today": {"date": "2026-12-13", "ml": 753}}   # optional
+    A 200 means every sip is stored, so the reader may now ack them on the
+    bottle (which deletes them there). Replays are ignored. In bottle mode,
+    new sips are pushed to Garmin right away.
+    """
+    if not SYNC_KEY or not hmac.compare_digest(request.args.get("key", ""), SYNC_KEY):
+        return Response("forbidden\n", status=403, mimetype="text/plain")
+    body = request.get_json(silent=True)
+    sips = body.get("sips") if isinstance(body, dict) else None
+    if not isinstance(sips, list):
+        return {"error": "body must be JSON with a 'sips' list"}, 400
+    counter = body.get("bottle_today")
+    if counter is not None:
+        try:
+            counter_day = date.fromisoformat(counter["date"])
+            counter_ml = counter["ml"]
+            if type(counter_ml) is not int:
+                raise TypeError
+        except (KeyError, TypeError, ValueError):
+            return {"error": "bottle_today must be {'date': 'YYYY-MM-DD', 'ml': int}"}, 400
+    try:
+        new = bottle.store_sips(sips)
+    except ValueError as e:
+        return {"error": str(e)}, 400
+
+    resp = {"received": len(sips), "new": new, "sync": None, "counter": None}
+    if counter is not None:
+        # The bottle's own day counter also includes sips someone else (the
+        # WaterH app) already took off the bottle: a gap means missing sips.
+        stored = bottle.daily_totals().get(counter_day, 0)
+        resp["counter"] = {"date": counter_day.isoformat(), "bottle_ml": counter_ml,
+                           "stored_ml": stored, "diff_ml": counter_ml - stored}
+        if counter_ml != stored:
+            print(f"[{datetime.now(TZ):%Y-%m-%d %H:%M:%S}] bottle counter {counter_ml} ml "
+                  f"!= stored sips {stored} ml for {counter_day}", flush=True)
+    if new and WATER_SOURCE == "bottle":
+        ok, msg = do_sync()
+        resp["sync"] = {"ok": ok, "result": msg.splitlines()}
+    return resp
 
 
 @app.get("/sync")

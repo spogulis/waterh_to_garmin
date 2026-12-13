@@ -202,6 +202,20 @@ machine-readable state), the service also exposes:
 - `GET /add?key=SYNC_KEY&ml=200` → logs a manual intake for today (the
   widget's coffee buttons) straight into Garmin and returns fresh status JSON.
 
+- `POST /bottle?key=SYNC_KEY`: sips read straight from the bottle over BLE by
+  our own phone reader, replacing the WaterH app (protocol:
+  [docs/BLE_PROTOCOL.md](docs/BLE_PROTOCOL.md)):
+  ```json
+  {"sips": [{"ts": "2026-12-13T12:24:16", "ml": 58}],
+   "bottle_today": {"date": "2026-12-13", "ml": 753}}
+  ```
+  `ts` is local time, already corrected for bottle clock drift. Replays are
+  ignored; an invalid sip rejects the whole batch (400). A **200 means stored**,
+  and only then may the reader ack the sips on the bottle. The optional
+  `bottle_today` counter is compared with the stored sips (`counter.diff_ml`).
+  With `WATER_SOURCE=bottle`, new sips go to Garmin immediately and the
+  WaterH cloud isn't used at all.
+
 Manual additions coexist with the bottle sync: the tool remembers how much
 WaterH data it has already pushed per day (`sync_state.json`, stored next to
 the Garmin token) and only ever adds the WaterH *increase*, so it never
