@@ -25,8 +25,8 @@ import bottle
 
 # --- config -----------------------------------------------------------------
 # Where daily totals come from: "cloud" = WaterH's API (fed by the WaterH app),
-# "bottle" = sips our own BLE reader uploaded to POST /bottle. Switch at
-# midnight, never mid-day (see docs/BLE_PROTOCOL.md).
+# "bottle" = sips our own BLE reader uploaded to POST /bottle. Switching
+# mid-day is fine: see baseline_key() and docs/BLE_PROTOCOL.md.
 WATER_SOURCE = os.environ.get("WATER_SOURCE", "cloud")
 WATERH_TZ = os.environ.get("WATERH_TZ", "Europe/Riga")   # local day boundaries
 TZ = ZoneInfo(WATERH_TZ)
@@ -156,13 +156,27 @@ def save_state(state):
     os.replace(tmp, STATE_PATH)
 
 
+def baseline_key(cdate_str, source=None):
+    """State key for "already pushed" per day and source. Cloud keeps the
+    original bare date key; bottle sips get their own, because on the day of
+    the switch the two sources hold different sips and must be added up."""
+    source = source or WATER_SOURCE
+    return f"bottle:{cdate_str}" if source == "bottle" else cdate_str
+
+
 def sync_day(garmin, cdate, waterh_ml, state):
-    """Push only the WaterH *increase* since the last run, so additions made
+    """Push only the source's *increase* since the last run, so additions made
     directly in Garmin (coffee, manual edits) are left untouched."""
     cdate_str = cdate.isoformat()
+    key = baseline_key(cdate_str)
     current = garmin.get_hydration_data(cdate_str) or {}
     garmin_ml = current.get("valueInML") or 0
-    last = state.get(cdate_str)
+    last = state.get(key)
+    if last is None and key != cdate_str and cdate_str in state:
+        # Bottle mode on a day the cloud already synced: the cloud had the
+        # sips the WaterH app took off the bottle, the bottle keeps the rest.
+        # They don't overlap, so all bottle sips are new to Garmin.
+        last = 0
     if last is None:
         # No state for this day (first run, or state file lost). Assume
         # Garmin's current value came from earlier syncs of bottle water,
@@ -172,7 +186,7 @@ def sync_day(garmin, cdate, waterh_ml, state):
     delta = waterh_ml - last
     if delta >= 1:
         garmin.add_hydration_data(value_in_ml=float(delta), cdate=cdate_str)
-    state[cdate_str] = max(waterh_ml, last)
+    state[key] = max(waterh_ml, last)
     return garmin_ml, max(delta, 0)
 
 
@@ -257,7 +271,7 @@ def run_sync(dry_run=False):
         # all (first deployment, lost file) sync_day's conservative min()
         # fallback applies instead — pinning 0 there would re-push amounts
         # Garmin already holds.
-        state.setdefault(today.isoformat(), 0)
+        state.setdefault(baseline_key(today.isoformat()), 0)
     for cdate in (today, today - timedelta(days=1)):   # today + reconcile yesterday
         ml = daily.get(cdate, 0)
         if ml <= 0:

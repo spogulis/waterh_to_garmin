@@ -131,9 +131,10 @@ Once full, the oldest are lost.
   for good. Unknown: whether a partial ack deletes the oldest N bytes. Avoid partial acks until we check.
 - **Fighting over the connection with the WaterH app.** The app also syncs and acks in the background. Whoever acks first
   gets the sips and the other never sees them. Run only one of the two.
-- **Double counting during the switch-over.** `waterh_to_garmin.py` currently pushes the *cloud* daily total. If the cloud
-  sync and the bottle reader run on the same day, sips get counted twice or go missing. Switch the source at midnight and
-  turn the cloud sync off (`RUN_SCHEDULER=0` or remove the WaterH login).
+- **Switch-over day.** The cloud has the sips the WaterH app took off the bottle; the bottle keeps the rest, which our
+  reader gets. They don't overlap, so on the switch day the server adds the bottle sips on top of the cloud amount
+  (separate `bottle:<date>` baseline in `sync_state.json`). Steps: uninstall the WaterH app, run one last cloud
+  `/sync` (catches what the app uploaded since the last hourly run), then set `WATER_SOURCE=bottle`. Any time of day.
 - **Bottle clock.** Records use the bottle's clock, not ours. After a battery drain the clock can reset (year `00`).
   Reject records with an impossible date, or place them at the time received.
 - **Sip size is the bottle's estimate** from the water-level sensor. Refills are not sips. This matches what the app shows.
