@@ -28,6 +28,8 @@ flowchart LR
 | Task | Who | Command |
 |---|---|---|
 | Dry run | anyone | `python3 waterh_to_garmin.py --dry-run` |
+| Tests | anyone | `.venv/bin/python -m pytest -q` (Windows: `.venv\Scripts\python`); Garmin and WaterH are faked |
+| Switch to the bottle as the source | user, any time | uninstall the WaterH app; `/sync` once; `.env`: `WATER_SOURCE=bottle`; `docker compose up -d --build` |
 | Update | user, on the server | `cd <clone> && git pull && docker compose up -d --build` |
 | Logs | user | `docker compose logs -f` |
 | Manual sync | phone | `http://<server>:8000/sync?key=<SYNC_KEY>` |
@@ -40,6 +42,16 @@ flowchart LR
 | Token refresh fails | refresh token unused for >30 days | re-bootstrap |
 
 ## Decisions
+
+- **2026-12-13** Bottle mode keeps its own "already pushed" baseline per day (`bottle:<date>` in `sync_state.json`).
+  On a day the cloud already synced, bottle sips are added on top (the sources hold different sips), so switching
+  mid-day loses nothing. With no state at all it stays conservative (never assumes Garmin lacks the water).
+  Supersedes the "switch at midnight" rule from earlier the same day.
+
+- **2026-12-13** Read the bottle directly over BLE (protocol: [BLE_PROTOCOL.md](BLE_PROTOCOL.md)); the phone reader
+  posts sips to `POST /bottle`, stored in `bottle_sips.db` next to the token, keyed on (timestamp, ml).
+  `WATER_SOURCE=bottle|cloud` picks the daily-total source for the unchanged delta sync. Cloud stays the default
+  until the phone reader is proven.
 
 - **2026-08-20** Widget goal = Garmin's `goalInML` (it already includes sweat loss).
 - **2026-08-19** Delta-based sync with a server-side manual-intake ledger, so manual adds (coffee) are never absorbed
