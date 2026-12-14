@@ -165,6 +165,13 @@ The token lives in the mounted `./data` volume and is refreshed in place.
 
 ---
 
+## PC fallback reader
+
+Besides the phone widget, a Windows PC with Bluetooth LE can read the bottle and post to `POST /bottle`
+every 15 minutes: see [pc_reader/README.md](pc_reader/README.md). Safe to run alongside the phone.
+
+---
+
 ## Manual sync from your phone (home-screen button)
 
 The service exposes `GET /sync?key=SYNC_KEY`, which runs a sync and shows the

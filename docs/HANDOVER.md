@@ -48,6 +48,10 @@ flowchart LR
   mid-day loses nothing. With no state at all it stays conservative (never assumes Garmin lacks the water).
   Supersedes the "switch at midnight" rule from earlier the same day.
 
+- **2026-12-14** PC fallback reader (`pc_reader/`, Python + bleak, Windows scheduled task every 15 min) on the
+  desktop: same cycle and endpoint as the phone. bbox has no Bluetooth adapter, so it can't be the fallback.
+  Both readers may run: one connection at a time, ack only after saving, server dedupes on (ts, ml).
+
 - **2026-12-13** Read the bottle directly over BLE (protocol: [BLE_PROTOCOL.md](BLE_PROTOCOL.md)); the phone reader
   posts sips to `POST /bottle`, stored in `bottle_sips.db` next to the token, keyed on (timestamp, ml).
   `WATER_SOURCE=bottle|cloud` picks the daily-total source for the unchanged delta sync. Cloud stays the default
