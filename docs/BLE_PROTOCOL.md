@@ -77,7 +77,7 @@ Only these. Everything else (LED, recalibrate, register, wipe, OTA) stays out of
 | Step | Hex written to `ffe9` | Effect | Destructive? |
 |---|---|---|---|
 | Bottle info | `47 54 00 01 ff` | `RP` reply: battery (byte 6), bottle clock (bytes 9–14), firmware (25–26), charging (31) | no |
-| Set clock + goal + reminder | `50 54 00 14 03 05 {goal} 07 03 {time} 07 26 {reminder}` | `RP`, byte 10 = `00` means OK; blue LED blink | no (overwrites settings) |
+| Set clock + goal + reminder | `50 54 00 14 03 05 {goal} 07 03 {time} 07 26 {reminder}` | `RP` echoing goal + reminder, clock status `00` = OK (confirmed 2026-12-15); blue LED blink | no (overwrites reminder: send back the bytes read from bottle info) |
 | Set clock only | `50 54 00 08 07 03 {time}` | no blink expected; check this on our bottle | no |
 | Request sip log | `47 54 00 01 06` | `RP … 06 01` (has data) or `… 06 00` (empty), then `PT` packets | no (replays until acked) |
 | **Ack sip log** | `52 50 00 04 03 06 {bytes:uint16}` | deletes acknowledged records from the bottle | **yes** |
@@ -250,3 +250,17 @@ What this confirms or corrects:
   12:16 phone time. Confirm with the bottle-info clock bytes. If confirmed, the reader must set the clock.
 - The whole day was still on the bottle at 12:16 (the first sip was at 09:18), so the WaterH app had not synced it
   since the morning. That's the unreliability this project is about.
+
+### Set clock + goal + reminder 2026-12-15 (widget 1.9.0, our bottle)
+
+```
+>> 50 54 00 14 03 05 07 d0 07 03 1a 0c 0f 0c 3b 1e 07 26 00 09 00 0c 00 3c
+<< 52 50 00 0f
+   03 05 07 d0                 tag 05 goal           2000 ml, echoed
+   02 03 00                    tag 03 clock          00 = OK
+   07 26 00 09 00 0c 00 3c     tag 26 reminder       echoed unchanged
+```
+
+**Confirmed:** the command works as documented, and sending back the reminder bytes from bottle info leaves the
+reminder settings unchanged. The reply echoes goal and reminder by tag, so "byte 10 = 00" is the clock tag's status.
+The display-total write that followed was answered `52 50 00 03 02 04 00` (tag 04, 00 = OK).
