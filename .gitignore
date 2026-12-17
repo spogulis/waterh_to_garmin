@@ -22,3 +22,4 @@ sync.err
 
 # PC bottle reader: local config and its queue/log
 pc_reader/reader.env
+.codegraph/
